@@ -68,10 +68,9 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
   // The new selected segment. Updated via drag movements. Once a drag is done, the value it holds will be used to
   // update the `selectedIndex` value.
   @State internal var pendingIndex: Int
-  // Would be nice to combine dragging and dragLocation into one state managed by the DragGesture, but that would
-  // require combining the per-segment `dragDetector` and the `DragGesture.updating` methods into one.
   @State internal var dragging: Dragging = .done
-  @GestureState private var dragLocation: CGPoint = .zero
+  // Global frames of the segments (keyed by segment index) used to hit-test drag locations
+  @State private var segmentFrames: [Int: CGRect] = [:]
   // or geometry changes involving the selected segment
   @Namespace private var namespace
 
@@ -203,7 +202,7 @@ extension BRHSegmentedControl {
       .padding(.horizontal)
       .matchedGeometryEffect(id: index, in: namespace, isSource: true)
 #if os(iOS) || targetEnvironment(macCatalyst)
-      .background(dragDetector(index: index))
+      .background(frameRecorder(segmentIndex: index.asSegmentIndex))
 #else
       .contentShape(Rectangle())
       .onTapGesture {
@@ -246,24 +245,17 @@ extension BRHSegmentedControl {
 
   private func makeDragGesture() -> some Gesture {
     // The DragGesture provides the necessary functionality to replicate Apple's segmented style behavior.
-    // Zero min distance so that it will start immediately upon a touch. The location is used by the `dragDetector`
-    // method below to update UI state as the touch moves.
+    // Zero min distance so that it will start immediately upon a touch. Hit testing is done directly against the
+    // recorded segment frames so that state changes do not depend on view updates happening before the gesture ends.
     let dragGesture = DragGesture(minimumDistance: 0.0, coordinateSpace: .global)
-      .updating($dragLocation) { dragGestureUpdate(val: $0, state: &$1, trans: $2) }
-      .onEnded { _ in dragGestureEnded() }
+      .onChanged { dragMovement(location: $0.location) }
+      .onEnded { dragGestureEnded(location: $0.location) }
     return dragGesture
   }
 
-  internal func dragGestureUpdate(val: DragGesture.Value, state: inout CGPoint, trans: Transaction) {
-    if dragging == .done {
-      withAnimation(indicatorAnimation) {
-        dragging = .start
-      }
-    }
-    state = val.location
-  }
-
-  internal func dragGestureEnded() {
+  internal func dragGestureEnded(location: CGPoint) {
+    // Process the final location -- for a quick tap this may be the only location that is seen.
+    dragMovement(location: location)
     withAnimation(indicatorAnimation) {
       dragging = .done
       if pendingIsValid {
@@ -273,42 +265,55 @@ extension BRHSegmentedControl {
   }
 
   /**
-   Detect when a drag change affects the view. Each segment (including dividers) will call this to determine if the
-   drag is interacting with the view. There are three state changes we are interested in:
+   Record the global frame of a segment so that drag locations can be hit-tested against it.
+   */
+  internal func frameRecorder(segmentIndex: Int) -> some View {
+    GeometryReader { proxy in
+      let frame = proxy.frame(in: .global)
+      Color.clear
+        .onAppear { segmentFrames[segmentIndex] = frame }
+        .reactToChange(of: frame) { segmentFrames[segmentIndex] = $0 }
+    }
+  }
+
+  /**
+   Locate the segment containing the given location, expanding each segment's frame vertically by the given multiple
+   of its height.
+   */
+  private func segmentIndex(at location: CGPoint, heightMultiplier: CGFloat) -> Int? {
+    segmentFrames.first { _, frame in
+      frame.insetBy(dx: 0, dy: -frame.height * heightMultiplier).contains(location)
+    }?.key
+  }
+
+  /**
+   Update state for a drag location. There are three state changes we are interested in:
 
    - dragging the indicator to a new location
    - dragging in an unselected segment to dim the segment's title and make the segment's index pending
    - dragging out of an unselected segment to undim and cancel the pending index
    */
-  internal func dragDetector(index: Int) -> some View {
-    GeometryReader { proxy in
-      let frame = proxy.frame(in: .global)
-      let bounds = frame.insetBy(dx: 0, dy: -frame.height * dragging.heightMultiplier)
-      let isInsideSegment = bounds.contains(dragLocation)
-
-      Color.clear
-        .reactToChange(of: isInsideSegment) { dragMovement(index: index, isInside: $0) }
+  internal func dragMovement(location: CGPoint) {
+    if dragging == .done {
+      dragging = .start
     }
-  }
 
-  internal func dragMovement(index: Int, isInside: Bool) {
-    guard index.isSegmentIndex, dragging != .done else { return }
-
-    let segmentIndex = index.asSegmentIndex
-    if dragging == .start && isInside {
+    if dragging == .start {
+      // Wait until the touch is within a segment to decide what kind of drag this is.
+      guard let segmentIndex = segmentIndex(at: location, heightMultiplier: 0) else { return }
       withAnimation(indicatorAnimation) {
         dragging = pendingIndex == segmentIndex && pendingIsValid ? .indicator : .nothing
       }
     }
 
-    if isInside {
+    if let segmentIndex = segmentIndex(at: location, heightMultiplier: dragging.heightMultiplier) {
       if pendingIndex != segmentIndex {
         withAnimation(indicatorAnimation) {
           // This either moves the indicator or dims a segment's label depending on dragging state
           pendingIndex = segmentIndex
         }
       }
-    } else if dragging == .nothing && pendingIndex == segmentIndex {
+    } else if dragging == .nothing && pendingIndex != selectedIndex.wrappedValue {
       withAnimation(indicatorAnimation) {
         // Revert an index change since the touch moved too far away from segment.
         pendingIndex = selectedIndex.wrappedValue
