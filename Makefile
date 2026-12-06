@@ -24,12 +24,12 @@ report: percentage-iOS percentage-macOS
 	fi
 
 percentage-iOS: coverage-iOS
-	awk '/ brh-segmented-control / { print $$4 }' $(COV)/coverage_iOS.txt > $(COV)/percentage_iOS.txt
+	awk '/ BRHSegmentedControl / { print $$4 }' $(COV)/coverage_iOS.txt > $(COV)/percentage_iOS.txt
 	echo "iOS Coverage Pct:"
 	cat $(COV)/percentage_iOS.txt
 
 percentage-macOS: coverage-macOS
-	awk '/ brh-segmented-control / { print $$4 }' $(COV)/coverage_macOS.txt > $(COV)/percentage_macOS.txt
+	awk '/ BRHSegmentedControl / { print $$4 }' $(COV)/coverage_macOS.txt > $(COV)/percentage_macOS.txt
 	echo "macOS Coverage Pct:"
 	cat $(COV)/percentage_macOS.txt
 
