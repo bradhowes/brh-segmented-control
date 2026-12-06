@@ -8,12 +8,20 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+    - name: Clean Derived Data
+      run: |
+        rm -rf ~/Library/Developer/Xcode/DerivedData/*
+        rm -rf .DerivedData-iOS .DerivedData-macOS
     - name: Select Xcode
-      run: ls -l /Applications/Xcode* && sudo xcode-select -s /Applications/Xcode_26.2.app
+      run: ls -l /Applications && sudo xcode-select -s /Applications/Xcode_27.2.app
+    - name: Show simctl devices
+      run: xcrun simctl list devices
+    - name: Download iOS
+      run: xcodebuild -downloadPlatform iOS
+    - name: Start sim
+      run: xcrun simctl boot 4DF1AA75-A2F8-4E1A-AF15-154F8671CBBC || echo "already booted"
     - name: Build, test, and code coverage
       run: make
     # - name: Create Coverage Badge

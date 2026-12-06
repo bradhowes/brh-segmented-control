@@ -64,4 +64,4 @@ test-macOS:
 .PHONY: report test-iOS test-macOS coverage-iOS coverage-macOS coverage-iOS percentage-macOS percentage-iOS
 
 clean:
-	-rm -rf $(PWD)/.DerivedData-macOS $(PWD)/.DerivedData-iOS coverage*.txt percentage*.txt
+	-rm -rf $(PWD)/.DerivedData-macOS $(PWD)/.DerivedData-iOS coverage
