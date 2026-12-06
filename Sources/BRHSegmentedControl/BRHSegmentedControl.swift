@@ -13,9 +13,8 @@ import SwiftUI
  This implementation strives to replicate the behavior Apple's `Picker` segmented style. It is not a pixel-perfect
  implementation but (IMO) it is very close.
 
- NOTE: although this now works on macOS, it does not mimic the native control as well as it does on iOS. On macOS
- it simply responds to tap events, but the native gesture highlights a segment when the segment is clicked, and
- removes the highlight if the pointer moves outside of the segment. There is no dragging of the segment indicator.
+ NOTE: on macOS the control uses the same drag behavior as on iOS, including dragging the segment indicator, even
+ though the native macOS control does not support that. On tvOS and watchOS it simply responds to tap events.
  */
 public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
 #if swift(>=6.0)
@@ -111,7 +110,10 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
       case let .labels(labels, wrapper): generateViews(labels: labels, builder: wrapper)
       }
     }
-#if os(iOS) || targetEnvironment(macCatalyst)
+#if os(iOS) || os(macOS) || targetEnvironment(macCatalyst)
+    // Make the entire control hit-testable. Without this, only the drawn content of the segment views (e.g. the text
+    // glyphs) receives events, which makes taps in the padding around a label miss -- very noticeable with a mouse.
+    .contentShape(Rectangle())
     .gesture(makeDragGesture())
 #endif
     .background {
@@ -188,7 +190,7 @@ extension BRHSegmentedControl {
       .frame(minHeight: segmentMinHeight)
       .padding(.horizontal)
       .matchedGeometryEffect(id: index, in: namespace, isSource: true)
-#if os(iOS) || targetEnvironment(macCatalyst)
+#if os(iOS) || os(macOS) || targetEnvironment(macCatalyst)
       .background(frameRecorder(segmentIndex: index.asSegmentIndex))
 #else
       .contentShape(Rectangle())
@@ -227,7 +229,7 @@ extension BRHSegmentedControl {
 
 extension BRHSegmentedControl {
 
-#if os(iOS) || targetEnvironment(macCatalyst)
+#if os(iOS) || os(macOS) || targetEnvironment(macCatalyst)
 
   private func makeDragGesture() -> some Gesture {
     // The DragGesture provides the necessary functionality to replicate Apple's segmented style behavior.
