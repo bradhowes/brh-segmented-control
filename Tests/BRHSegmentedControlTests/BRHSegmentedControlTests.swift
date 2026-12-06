@@ -131,6 +131,51 @@ final class BRHSegmentedControlTests: XCTestCase {
     }
   }
 
+  @MainActor
+  private func makeTrackedControl(selectedIndex: Int, tracker: DragTracker) -> some View {
+    var selectedIndex = selectedIndex
+    return BRHSegmentedControl(
+      selectedIndex: Binding(get: { selectedIndex }, set: { selectedIndex = $0 }),
+      count: 4, styler: { state in
+        switch state {
+        case .selected: return Color.green
+        case .touched: return .yellow
+        case .none: return .orange
+        }
+      })
+    .initialTracker(tracker)
+#if swift(>=6.0)
+    .disableAnimations(true)
+#endif
+  }
+
+  // Touching an unselected segment dims it while the indicator stays on the selected segment
+  @MainActor
+  func testTouchedSegment() async throws {
+    try withSnapshotTesting(record: recordingMode) {
+      let view = makeTrackedControl(selectedIndex: 1, tracker: DragTracker(pendingIndex: 3, dragging: .nothing))
+      try assertSnapshot(matching: view, colorScheme: .light)
+    }
+  }
+
+  // Touching the selected segment shrinks the indicator
+  @MainActor
+  func testTouchedIndicator() async throws {
+    try withSnapshotTesting(record: recordingMode) {
+      let view = makeTrackedControl(selectedIndex: 1, tracker: DragTracker(pendingIndex: 1, dragging: .indicator))
+      try assertSnapshot(matching: view, colorScheme: .light)
+    }
+  }
+
+  // Dragging the indicator moves it to the pending segment before the selection changes
+  @MainActor
+  func testDraggedIndicator() async throws {
+    try withSnapshotTesting(record: recordingMode) {
+      let view = makeTrackedControl(selectedIndex: 1, tracker: DragTracker(pendingIndex: 2, dragging: .indicator))
+      try assertSnapshot(matching: view, colorScheme: .dark)
+    }
+  }
+
 //  @MainActor
 //  func DISABLE_testInspectionUsage() async throws {
 //    var selectedIndex = 1

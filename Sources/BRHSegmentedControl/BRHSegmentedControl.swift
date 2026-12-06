@@ -48,40 +48,17 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
   private var indicatorAnimation: Animation { .smooth(duration: disableAnimations ? 0.0 : 0.2) }
   private var foregroundStyleAnimation: Animation { .smooth(duration: disableAnimations ? 0.0 : 0.5) }
 
-  internal enum Dragging {
-    case start      // start of a dragging gesture
-    case indicator  // dragging started in the selected segment
-    case nothing    // dragging started in elsewhere
-    case done       // end of a dragging gesture
-
-    // Multiplier to grow a segment's frame's height. If not dragging indicator, allow for moving out of rectangle to
-    // cancel a pending change, but if dragging the indicator then there is no cancelling.
-    var heightMultiplier: CGFloat {
-      switch self {
-      case .indicator: return 100_000.0 // Large enough so that dragging does not 'cancel'
-      case .nothing: return 2.0         // Cancel pending change if distance is twice height of segemnt
-      default: return 0                 // No multiple for initial hit testing
-      }
-    }
-  }
-
-  // The new selected segment. Updated via drag movements. Once a drag is done, the value it holds will be used to
-  // update the `selectedIndex` value.
-  @State internal var pendingIndex: Int
-  @State internal var dragging: Dragging = .done
+  // Pending segment and drag state. See `DragTracker` for the logic that updates it.
+  @State internal var tracker: DragTracker
   // Global frames of the segments (keyed by segment index) used to hit-test drag locations
   @State private var segmentFrames: [Int: CGRect] = [:]
   // or geometry changes involving the selected segment
   @Namespace private var namespace
 
-  private var pendingIsValid: Bool { pendingIndex >= 0 && pendingIndex < generator.count }
-  private var selectedIndexIsValid: Bool {
-    selectedIndex.wrappedValue >= 0 && selectedIndex.wrappedValue < generator.count
+  private var showIndicator: Bool {
+    tracker.showIndicator(selectedIndex: selectedIndex.wrappedValue, count: generator.count)
   }
-  // Handle initial state where nothing is selected
-  private var showIndicator: Bool { pendingIsValid && (dragging != .nothing || selectedIndexIsValid) }
-  private var selectedViewIndex: Int { selectedIndex.wrappedValue.asViewIndex }
-  private var pendingViewIndex: Int { pendingIndex.asViewIndex }
+  private var pendingViewIndex: Int { tracker.pendingIndex.asViewIndex }
 
   /**
    Construct control with N segments that show integers 1 - N inclusive. The styling of the resulting segment labels is
@@ -100,7 +77,7 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
     = BRHSegmentedControlSupport.defaultForegroundStyler
   ) {
     self.selectedIndex = selectedIndex
-    self.pendingIndex = selectedIndex.wrappedValue
+    self.tracker = DragTracker(pendingIndex: selectedIndex.wrappedValue)
     self.segmentForegroundStyler = styler
     self.generator = .numeric(count: count, builder: VB1(build: builder))
   }
@@ -122,7 +99,7 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
     = BRHSegmentedControlSupport.defaultForegroundStyler
   ) {
     self.selectedIndex = selectedIndex
-    self.pendingIndex = selectedIndex.wrappedValue
+    self.tracker = DragTracker(pendingIndex: selectedIndex.wrappedValue)
     self.segmentForegroundStyler = styler
     self.generator = .labels(labels, builder: VB2(build: builder))
   }
@@ -152,22 +129,30 @@ public struct BRHSegmentedControl<SegmentView: View, Style: ShapeStyle>: View {
 
 extension BRHSegmentedControl {
 
-  internal func selectedIndexChanged(newValue: Int) {
-    if newValue != pendingIndex {
-      withAnimation(indicatorAnimation) {
-        pendingIndex = newValue
-      }
-    }
+  /**
+   Obtain a copy of the control that starts out with the given interaction state. Used by tests to render the control
+   as it appears in the middle of a touch.
+   */
+  internal func initialTracker(_ tracker: DragTracker) -> Self {
+    var copy = self
+    copy._tracker = State(initialValue: tracker)
+    return copy
   }
 
-  internal func segmentedState(for index: Int) -> BRHSegmentedControlSupport.SegmentState {
-    if case .nothing = dragging {
-      if pendingViewIndex == index && pendingIndex != selectedIndex.wrappedValue {
-        return .touched
-      }
-      return selectedViewIndex == index ? .selected : .none
+  internal func selectedIndexChanged(newValue: Int) {
+    updateTracker { $0.selectedIndexChanged(to: newValue) }
+  }
+
+  /**
+   Apply a change to the tracker state, animating it only if the state actually changed.
+   */
+  private func updateTracker(_ change: (inout DragTracker) -> Void) {
+    var next = tracker
+    change(&next)
+    guard next != tracker else { return }
+    withAnimation(indicatorAnimation) {
+      tracker = next
     }
-    return pendingViewIndex == index ? .selected : .none
   }
 
   private func generateViews(count: Int, builder: VB1) -> some View {
@@ -196,8 +181,10 @@ extension BRHSegmentedControl {
 
   private func segmentView(index: Int, content: some View) -> some View {
     content
-      .foregroundStyle(segmentForegroundStyler(segmentedState(for: index)))
-      .animation(foregroundStyleAnimation, value: pendingIndex)
+      .foregroundStyle(segmentForegroundStyler(
+        tracker.segmentState(for: index.asSegmentIndex, selectedIndex: selectedIndex.wrappedValue)
+      ))
+      .animation(foregroundStyleAnimation, value: tracker.pendingIndex)
       .frame(minHeight: segmentMinHeight)
       .padding(.horizontal)
       .matchedGeometryEffect(id: index, in: namespace, isSource: true)
@@ -206,8 +193,7 @@ extension BRHSegmentedControl {
 #else
       .contentShape(Rectangle())
       .onTapGesture {
-        print(index, pendingIndex)
-        pendingIndex = index.asSegmentIndex
+        tracker.pendingIndex = index.asSegmentIndex
         selectedIndex.wrappedValue = index.asSegmentIndex
       }
 #endif
@@ -229,10 +215,10 @@ extension BRHSegmentedControl {
     RoundedRectangle(cornerRadius: cornerRadius)
       .fill(.tint)
     // Mimic Apple's style by slightly shrinking the selected indicator when touched
-      .scaleEffect(dragging == .indicator ? touchedScalingFactor : 1.0)
-      .animation(indicatorAnimation, value: dragging)
+      .scaleEffect(tracker.dragging == .indicator ? touchedScalingFactor : 1.0)
+      .animation(indicatorAnimation, value: tracker.dragging)
       .matchedGeometryEffect(
-        id: dragging == .nothing ? selectedViewIndex : pendingViewIndex,
+        id: tracker.indicatorIndex(selectedIndex: selectedIndex.wrappedValue).asViewIndex,
         in: namespace,
         isSource: false
       )
@@ -254,12 +240,17 @@ extension BRHSegmentedControl {
   }
 
   internal func dragGestureEnded(location: CGPoint) {
-    // Process the final location -- for a quick tap this may be the only location that is seen.
-    dragMovement(location: location)
+    var next = tracker
+    let newSelection = next.dragEnded(
+      location: location,
+      frames: segmentFrames,
+      selectedIndex: selectedIndex.wrappedValue,
+      count: generator.count
+    )
     withAnimation(indicatorAnimation) {
-      dragging = .done
-      if pendingIsValid {
-        selectedIndex.wrappedValue = pendingIndex
+      tracker = next
+      if let newSelection = newSelection {
+        selectedIndex.wrappedValue = newSelection
       }
     }
   }
@@ -276,48 +267,14 @@ extension BRHSegmentedControl {
     }
   }
 
-  /**
-   Locate the segment containing the given location, expanding each segment's frame vertically by the given multiple
-   of its height.
-   */
-  private func segmentIndex(at location: CGPoint, heightMultiplier: CGFloat) -> Int? {
-    segmentFrames.first { _, frame in
-      frame.insetBy(dx: 0, dy: -frame.height * heightMultiplier).contains(location)
-    }?.key
-  }
-
-  /**
-   Update state for a drag location. There are three state changes we are interested in:
-
-   - dragging the indicator to a new location
-   - dragging in an unselected segment to dim the segment's title and make the segment's index pending
-   - dragging out of an unselected segment to undim and cancel the pending index
-   */
   internal func dragMovement(location: CGPoint) {
-    if dragging == .done {
-      dragging = .start
-    }
-
-    if dragging == .start {
-      // Wait until the touch is within a segment to decide what kind of drag this is.
-      guard let segmentIndex = segmentIndex(at: location, heightMultiplier: 0) else { return }
-      withAnimation(indicatorAnimation) {
-        dragging = pendingIndex == segmentIndex && pendingIsValid ? .indicator : .nothing
-      }
-    }
-
-    if let segmentIndex = segmentIndex(at: location, heightMultiplier: dragging.heightMultiplier) {
-      if pendingIndex != segmentIndex {
-        withAnimation(indicatorAnimation) {
-          // This either moves the indicator or dims a segment's label depending on dragging state
-          pendingIndex = segmentIndex
-        }
-      }
-    } else if dragging == .nothing && pendingIndex != selectedIndex.wrappedValue {
-      withAnimation(indicatorAnimation) {
-        // Revert an index change since the touch moved too far away from segment.
-        pendingIndex = selectedIndex.wrappedValue
-      }
+    updateTracker {
+      $0.dragMovement(
+        location: location,
+        frames: segmentFrames,
+        selectedIndex: selectedIndex.wrappedValue,
+        count: generator.count
+      )
     }
   }
 
@@ -326,7 +283,7 @@ extension BRHSegmentedControl {
 }
 
 // Transformations between segment and view indices
-private extension Int {
+internal extension Int {
   var asViewIndex: Int { self * 2 }
   var asSegmentIndex: Int { self / 2 }
   var isSegmentIndex: Bool { self % 2 == 0 }
@@ -379,7 +336,7 @@ internal struct PreviewContent: View {
         Spacer()
       }
     }
-    .tint(customTintColor ? .red : .accentColor)
+    .tint(customTintColor ? .red : .blue)
     .animation(.smooth, value: customTintColor)
   }
 

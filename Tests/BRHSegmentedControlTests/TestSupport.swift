@@ -22,13 +22,21 @@ private struct SnapshotTestViewWrapper<Content: View>: View {
     .frame(width: size.width, height: size.height)
     .background(background)
     .environment(\.colorScheme, colorScheme)
+#if os(macOS)
+    // The default tint on macOS follows the system accent color, which varies between machines
+    .tint(.blue)
+#endif
   }
 }
 
 @inlinable
 func makeUniqueSnapshotName(_ funcName: String) -> String {
   let platform: String
+#if os(macOS)
+  platform = "macOS"
+#else
   platform = "iOS"
+#endif
   return funcName + "-" + platform
 }
 
@@ -45,13 +53,13 @@ func assertSnapshot<V: SwiftUI.View>(
   let uniqueTestName = makeUniqueSnapshotName(testName)
   let isOnGithub = ProcessInfo.processInfo.environment["XCTestBundlePath"]?.contains("/Users/runner/work") ?? false
 
-#if os(iOS)
-
   let view = SnapshotTestViewWrapper(size: size, colorScheme: colorScheme, background: background) {
     matching
   }
 
-  if let result = SnapshotTesting.verifySnapshot(
+#if os(iOS)
+
+  let failure = SnapshotTesting.verifySnapshot(
     of: view,
     as: .image(
       drawHierarchyInKeyWindow: false,
@@ -61,7 +69,31 @@ func assertSnapshot<V: SwiftUI.View>(
     file: file,
     testName: testName,
     line: line
-  ) {
+  )
+
+#elseif os(macOS)
+
+  // Host the view in an NSHostingView with a matching appearance so that AppKit-backed colors resolve correctly.
+  let hostingView = NSHostingView(rootView: view)
+  hostingView.frame = CGRect(origin: .zero, size: size)
+  hostingView.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+
+  let failure = SnapshotTesting.verifySnapshot(
+    of: hostingView,
+    as: .image,
+    named: uniqueTestName,
+    file: file,
+    testName: testName,
+    line: line
+  )
+
+#else
+
+  let failure: String? = nil
+
+#endif
+
+  if let result = failure {
     print("uniqueTestName:", uniqueTestName)
     print("file:", file)
     if isOnGithub {
@@ -70,5 +102,4 @@ func assertSnapshot<V: SwiftUI.View>(
       XCTFail(result, file: file, line: line)
     }
   }
-#endif
 }
