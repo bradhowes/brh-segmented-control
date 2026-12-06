@@ -38,3 +38,7 @@ Packages/.build/
 Packages/Package.resolved
 .version
 exportOptions.plist
+
+/.build/
+/.workspace/
+/coverage/
